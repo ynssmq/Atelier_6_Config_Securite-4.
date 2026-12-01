@@ -1,0 +1,190 @@
+
+name: Angular CI-CD GitHub Pages with Docker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      simulate_failure:
+        description: "Simulate deployment failure to test rollback"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Write public production configuration
+        if: github.event_name != 'pull_request'
+        env:
+          API_URL: ${{ vars.API_URL }}
+          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+        run: node scripts/write-env.mjs
+
+      - name: Build for GitHub Pages
+        run: npm run build -- --base-href="/${{ github.event.repository.name }}/"
+
+      # Docker integration
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker Image
+        run: docker build -t angular-app:latest .
+
+      - name: Run Docker Container Test
+        run: |
+          docker run -d --name angular-ci-test -p 8080:80 angular-app:latest
+          sleep 5
+          curl --fail http://localhost:8080
+          docker stop angular-ci-test
+          docker rm angular-ci-test
+
+      - name: Upload Pages artifact
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/atelier-angular
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: build
+    runs-on: ubuntu-latest
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Simulate deployment failure
+        if: github.event_name == 'workflow_dispatch' && inputs.simulate_failure
+        run: |
+          echo "Intentional deployment failure for rollback testing."
+          exit 1
+
+      - name: Wait before health check
+        run: sleep 15
+
+      - name: Health check
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          for attempt in {1..5}; do
+            STATUS=$(curl --silent --output /dev/null --write-out "%{http_code}" "$PAGE_URL")
+            echo "Attempt $attempt - HTTP STATUS: $STATUS"
+            if [ "$STATUS" = "200" ]; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
+
+  rollback:
+    needs: deploy
+    if: ${{ always() && needs.deploy.result == 'failure' }}
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+
+    environment:
+      name: github-pages
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check if stable tag exists
+        id: stable
+        run: |
+          if git ls-remote --exit-code --tags origin refs/tags/stable >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Stop if there is no stable version
+        if: steps.stable.outputs.exists == 'false'
+        run: |
+          echo "No stable tag found. Rollback cannot be performed."
+          exit 1
+
+      - name: Checkout last stable version
+        if: steps.stable.outputs.exists == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: stable
+
+      - name: Setup Node.js
+        if: steps.stable.outputs.exists == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        if: steps.stable.outputs.exists == 'true'
+        run: npm ci
+
+      - name: Restore public production configuration
+        if: steps.stable.outputs.exists == 'true'
+        env:
+          API_URL: ${{ vars.API_URL }}
+          SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+        run: node scripts/write-env.mjs
+
+      - name: Rebuild stable version
+        if: steps.stable.outputs.exists == 'true'
+        run: npm run build -- --base-href="/${{ github.event.repository.name }}/"
+
+      - name: Upload rollback artifact
+        if: steps.stable.outputs.exists == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          name: rollback-pages
+          path: dist/atelier-angular
+
+      - name: Redeploy stable version
+        if: steps.stable.outputs.exists == 'true'
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: rollback-pages

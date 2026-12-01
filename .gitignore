@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.angular/
+.git/
+.env
+.env.*
+!.env.example
+*.log
+*.zip
+audit-report.json
+.DS_Store
+Thumbs.db
+.vscode/
+ci-cd-pages.backup.txt

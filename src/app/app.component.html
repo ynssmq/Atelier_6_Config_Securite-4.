@@ -1,0 +1,24 @@
+<main class="container">
+  <header class="hero">
+    <p class="eyebrow">FORMATION DEVOPS · ENSAM</p>
+    <h1>{{ title }}</h1>
+    <p>Application de démonstration utilisée dans les ateliers CI/CD, Docker et configuration.</p>
+    <span class="environment" [class.production]="production">{{ production ? 'PRODUCTION BUILD' : 'DEVELOPMENT BUILD' }}</span>
+  </header>
+  <section class="panel">
+    <h2>Fonctionnalités</h2>
+<ul>
+  @for (service of services; track service) {
+    <li>{{ service }}</li>
+  }
+</ul>
+    <form (ngSubmit)="addService()">
+      <label for="service">Ajouter un service de démonstration</label>
+      <div class="form-row">
+        <input id="service" name="service" [(ngModel)]="newService" placeholder="Ex. Téléconsultation" />
+        <button type="submit">Ajouter</button>
+      </div>
+    </form>
+  </section>
+  <footer>API configurée : <code>{{ apiUrl }}</code></footer>
+</main>

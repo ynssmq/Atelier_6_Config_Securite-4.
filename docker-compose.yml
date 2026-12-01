@@ -1,0 +1,21 @@
+services:
+  angular-app:
+    build: .
+    ports:
+      - "8082:80"
+    depends_on:
+      - mongodb
+
+  mongodb:
+    image: mongo:7
+    container_name: atelier5-mongodb
+    restart: unless-stopped
+    ports:
+      - "27018:27017"
+    environment:
+      MONGO_INITDB_DATABASE: angular_db
+    volumes:
+      - mongo-data:/data/db
+
+volumes:
+  mongo-data:

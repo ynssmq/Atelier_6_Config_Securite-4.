@@ -1,0 +1,10 @@
+node_modules
+dist
+.git
+.github
+.vscode
+.angular
+*.zip
+ci-cd-pages.backup.txt
+README.md
+CHECKLIST.md
